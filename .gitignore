@@ -31,6 +31,12 @@ __pycache__/
 *.so
 server/venv/
 venv/
+.venv/
+server/.runtime-packages/
+server/staticfiles/
 *.sqlite3
+*.sqlite3-*
 server/db.sqlite3
 .env
+.env.*
+!.env.example

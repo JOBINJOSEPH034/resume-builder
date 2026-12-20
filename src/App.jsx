@@ -23,9 +23,10 @@ import WelcomeModal, { hasBeenWelcomed, markWelcomed } from './components/Welcom
 import TutorialOverlay from './components/TutorialOverlay.jsx';
 import { hasDoneTutorial } from './components/tutorialStorage.js';
 import { PrivacyPolicyModal, TermsModal } from './components/LegalModals.jsx';
+import { sanitizeResumeHtml } from './sanitize.js';
 import {
   User, AlignLeft, Briefcase, GraduationCap, Zap, FolderOpen, Award, Globe,
-  FolderInput, Target, Upload, PenLine, Sun, Moon, BarChart2, Eye, Download,
+  FolderInput, Target, Upload, PenLine, Sun, Moon, BarChart2, Eye, Download, Maximize2,
   LogIn, CheckCircle2, Wrench, ScanSearch, ChevronRight, ChevronLeft, Sparkles, X,
   Menu, Settings, MoreHorizontal, FileText,
 } from 'lucide-react';
@@ -75,6 +76,7 @@ function NavIcon({ name, size = 16 }) {
 
 export default function App() {
   const [data, setData] = useState(initData);
+  const [hasAtsPreview, setHasAtsPreview] = useState(false);
   const [workspacePage, setWorkspacePage] = useState('dashboard');
   const [workspaceConfig, setWorkspaceConfig] = useState({});
   const [active, setActive] = useState('personal');
@@ -85,6 +87,7 @@ export default function App() {
   const [jobDesc, setJobDesc] = useState('');
   const [matchedKeywords, setMatchedKeywords] = useState([]);
   const [showPreviewModal, setShowPreviewModal] = useState(false);
+  const [modalZoom, setModalZoom] = useState(null);
   const [showAtsModal, setShowAtsModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -103,9 +106,11 @@ export default function App() {
   const [mobileTutStep, setMobileTutStep] = useLocalStorage('craftcv_mobile_tut_seq', 1); // 1 = step1, 2 = step2, 0 = done
   const [showSplash, setShowSplash] = useState(true);
   const isMobile = useIsMobile();
+  const [viewportWidth,setViewportWidth]=useState(window.innerWidth);
+  useEffect(()=>{const update=()=>setViewportWidth(window.innerWidth);window.addEventListener('resize',update);return()=>window.removeEventListener('resize',update);},[]);
   const { toasts, show: showToast, dismiss: dismissToast } = useToast();
   const { theme, toggle: toggleTheme } = useTheme();
-  const { user, offer, logout, upgradeToPro, trackDownload, trackAts } = useAuth();
+  const { user, logout, upgradeToPro, trackDownload, trackAts } = useAuth();
   const canEditResume = ['starter','pro'].includes(user?.plan);
   const requestEditing = async () => {
     const accepted=await askConfirmation({kind:'plan',title:'Choose a plan to start your resume',message:'You’re viewing sample templates. Personal Info, Summary, Experience and the other editing sections unlock after you purchase Basic or Pro.',detail:`Basic ₹${workspaceConfig.starter_price||199} · Pro ₹${workspaceConfig.pro_price||499}. Both include all 50 resume templates.`,confirmLabel:'View plans',cancelLabel:'Keep previewing'});
@@ -122,7 +127,7 @@ export default function App() {
     const panel = previewPanelRef.current;
     if (!panel || workspacePage !== 'resume' || isMobile) return;
     const fit = () => {
-      if (panel.clientWidth > 100) setZoom(Math.min(0.56, Math.floor(((panel.clientWidth - 32) / A4_W_PX) * 100) / 100));
+      if (panel.clientWidth > 100) setZoom(Math.min(0.85, Math.floor(((panel.clientWidth - 36) / A4_W_PX) * 100) / 100));
     };
     fit();
     const observer = new ResizeObserver(fit);
@@ -252,7 +257,7 @@ export default function App() {
   // Populate the contentEditable div when switching to the edit tab (not during user edits)
   useEffect(() => {
     if (editRef.current && importedHtml && analyzerTab === 'edit' && !isUserEditing.current) {
-      editRef.current.innerHTML = importedHtml;
+      editRef.current.innerHTML = sanitizeResumeHtml(importedHtml);
     }
   }, [analyzerTab]);
 
@@ -341,8 +346,8 @@ export default function App() {
 
   // Mobile preview modal: fit A4 width within screen
   const mobileModalZoom = isMobile
-    ? Math.min(0.84, (window.innerWidth - 24) / A4_W_PX)
-    : 0.84;
+    ? Math.min(0.84, (viewportWidth - 56) / A4_W_PX)
+    : Math.min(0.84, (Math.min(viewportWidth * .95,960) - 96) / A4_W_PX);
   const mobileModalW = Math.round(A4_W_PX * mobileModalZoom);
   const mobileModalH = Math.round(A4_H_PX * mobileModalZoom);
 
@@ -380,9 +385,9 @@ export default function App() {
       </div>
 
       <div className="app rc-app" style={{ pointerEvents: showSplash ? 'none' : 'auto' }}>
-      <ReadyWorkspace onRequestEditing={requestEditing} onConfig={setWorkspaceConfig} page={workspacePage} setPage={setWorkspacePage} data={data} template={template}
-        onLoad={item => { setData(item.content_json); setTemplate(item.template); setAppMode('BUILDER'); setActive('personal'); }}
-        onNew={() => { setData(structuredClone(initData)); setTemplate('classic'); setAppMode('BUILDER'); setActive('personal'); }}
+      <ReadyWorkspace onRequestEditing={requestEditing} onConfig={setWorkspaceConfig} page={workspacePage} setPage={setWorkspacePage} data={data} template={template} hasAtsPreview={hasAtsPreview}
+        onLoad={(item, opts) => { setData(item.content_json); setTemplate(item.template); setAppMode('BUILDER'); setActive('personal'); setHasAtsPreview(Boolean(opts?.atsPreview)); }}
+        onNew={() => { setData(structuredClone(initData)); setTemplate('classic'); setAppMode('BUILDER'); setActive('personal'); setHasAtsPreview(false); }}
         onImport={() => { if(!canEditResume){requestEditing();return;}setWorkspacePage('resume');setActive('import');setAppMode('BUILDER'); }}
         onAccount={() => setShowProfileModal(true)} onSignIn={() => setShowAuthModal(true)}
         onPreview={() => setShowPreviewModal(true)} onTutorial={() => { setWorkspacePage('resume'); setShowTutorial(true); }}
@@ -470,13 +475,6 @@ export default function App() {
       </div>
 
       {/* ── OFFER BANNER ── */}
-      {offer && offer.is_active && (
-        <div className="offer-banner">
-          <span className="offer-badge">{offer.discount_text}</span>
-          <span style={{ fontWeight: 800 }}>{offer.title}</span> <span style={{ opacity: 0.8 }}>— {offer.description}</span>
-        </div>
-      )}
-
       {/* ── BODY ── */}
       <div className="body-row">
 
@@ -664,7 +662,7 @@ export default function App() {
 
         {/* ── FORM PANEL ── */}
         <div className="form-panel" ref={formPanelRef}>
-          {!canEditResume && <TemplateGallery template={template} onPlans={requestEditing} onSelect={value=>{setTemplate(value);if(isMobile)setShowPreviewModal(true);}}/>}
+          {!canEditResume && <TemplateGallery template={template} onPlans={requestEditing} onSelect={value=>{setTemplate(value);setShowPreviewModal(true);}}/>}
           {canEditResume&&isMobile&&appMode==='BUILDER'&&<div className="rc-mobile-section-picker"><label htmlFor="resume-section">Editing · {SECTIONS.findIndex(s=>s.id===active)>=0?`${SECTIONS.findIndex(s=>s.id===active)+1} of ${SECTIONS.length}`:'Resume tools'}</label><select id="resume-section" value={active} onChange={e=>navigateSection(e.target.value)}>{ALL_SECTIONS.map(s=><option value={s.id} key={s.id}>{s.label}</option>)}</select></div>}
           <div inert={!['starter', 'pro'].includes(user?.plan) ? true : undefined} style={!['starter', 'pro'].includes(user?.plan) ? {display:'none'} : undefined}>
           {user?.plan === 'pro' && appMode === 'BUILDER' && ['summary','experience','skills','jd'].includes(active) && <details className="rc-ai-disclosure" key={active}><summary>Pro AI assistance for this section</summary><ResumeAssistant key={active} data={data} onChange={setData} initialTask={active==='jd'?'resume_review':active} enabled={workspaceConfig.ai_enabled !== false}/></details>}
@@ -684,7 +682,9 @@ export default function App() {
                      onClick={() => {
                        if (!editRef.current) return;
                        const printWin = window.open('', '_blank');
-                       printWin.document.write(`<!DOCTYPE html><html><head><title>Resume</title><style>body{font-family:"Segoe UI",system-ui,sans-serif;padding:40px 60px;color:#222;font-size:12px;line-height:1.6;}h3{margin:14px 0 5px;font-size:13px;font-weight:800;text-transform:uppercase;border-bottom:2px solid #4361ee;padding-bottom:3px;color:#1a1a2e;letter-spacing:0.5px;} @media print{body{padding:20px 40px;}}</style></head><body>${editRef.current.innerHTML}</body></html>`);
+                       if (!printWin) return;
+                       printWin.opener = null;
+                       printWin.document.write(`<!DOCTYPE html><html><head><title>Resume</title><style>body{font-family:"Segoe UI",system-ui,sans-serif;padding:40px 60px;color:#222;font-size:12px;line-height:1.6;}h3{margin:14px 0 5px;font-size:13px;font-weight:800;text-transform:uppercase;border-bottom:2px solid #4361ee;padding-bottom:3px;color:#1a1a2e;letter-spacing:0.5px;} @media print{body{padding:20px 40px;}}</style></head><body>${sanitizeResumeHtml(editRef.current.innerHTML)}</body></html>`);
                        printWin.document.close();
                        printWin.focus();
                        setTimeout(() => { printWin.print(); printWin.close(); }, 300);
@@ -732,23 +732,24 @@ export default function App() {
                 <button className="zoom-btn" onClick={() => setZoom(z => Math.max(.35, +(z - .06).toFixed(2)))}>−</button>
                 <span className="zoom-val">{Math.round(zoom * 100)}%</span>
                 <button className="zoom-btn" onClick={() => setZoom(z => Math.min(.9, +(z + .06).toFixed(2)))}>+</button>
+                <button className="zoom-btn" title="Open full preview" aria-label="Open full preview" onClick={() => setShowPreviewModal(true)}><Maximize2 size={13} /></button>
               </div>
             </div>
           </div>
 
           {/* Preview content */}
-          <div style={{ width: scaledW, height: scaledH, overflow: 'hidden', margin: '0 auto', background: appMode === 'ANALYZER' ? 'white' : 'transparent' }}>
+          <div style={{ width: scaledW, minHeight: scaledH, margin: '0 auto', paddingBottom: 24, userSelect: !canEditResume ? 'none' : undefined, background: appMode === 'ANALYZER' ? 'white' : 'transparent' }}>
             {appMode === 'ANALYZER' && importedFile ? (
               importedFile.type === 'pdf' ? (
                 <iframe src={importedFile.url + '#toolbar=0&navpanes=0&scrollbar=0'} width="100%" height="100%" style={{ border: 'none', width: A4_W_PX, height: A4_H_PX, transform: `scale(${zoom})`, transformOrigin: 'top left' }} />
               ) : (
-                <div style={{ width: A4_W_PX, height: A4_H_PX, transform: `scale(${zoom})`, transformOrigin: 'top left', overflow: 'auto', padding: 40, boxSizing: 'border-box', background: 'white', color: 'black' }} dangerouslySetInnerHTML={{ __html: importedFile.content }} />
+                <div style={{ width: A4_W_PX, height: A4_H_PX, transform: `scale(${zoom})`, transformOrigin: 'top left', overflow: 'auto', padding: 40, boxSizing: 'border-box', background: 'white', color: 'black' }} dangerouslySetInnerHTML={{ __html: sanitizeResumeHtml(importedFile.content) }} />
               )
             ) : appMode === 'ANALYZER' && !importedFile ? (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--muted)', fontSize: '.85rem', textAlign: 'center', padding: 40 }}>Upload a resume using the sidebar to see the preview here.</div>
             ) : (
               <div style={{ transform: `scale(${zoom})`, transformOrigin: 'top left', width: A4_W_PX }}>
-                <ResumePreview data={['starter', 'pro'].includes(user?.plan) ? data : templateSample} template={template} />
+                <ResumePreview data={canEditResume || hasAtsPreview ? data : templateSample} template={template} />
               </div>
             )}
           </div>
@@ -1009,21 +1010,28 @@ export default function App() {
                 <select className="f-select" style={{ padding: '4px 10px', fontSize: '.78rem', height: 'auto', fontWeight: 600, maxWidth: isMobile ? 110 : 'auto' }} value={template} onChange={e => setTemplate(e.target.value)}>
                   {templates.map(t => <option key={t} value={t}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>)}
                 </select>
+                <div className="zoom-ctrl">
+                  <button className="zoom-btn" title="Zoom out" onClick={() => setModalZoom(z => Math.max(0.4, +((z ?? mobileModalZoom) - 0.1).toFixed(2)))}>−</button>
+                  <span className="zoom-val">{Math.round((modalZoom ?? mobileModalZoom) * 100)}%</span>
+                  <button className="zoom-btn" title="Zoom in" onClick={() => setModalZoom(z => Math.min(1.25, +((z ?? mobileModalZoom) + 0.1).toFixed(2)))}>+</button>
+                  {modalZoom !== null && <button className="zoom-btn" title="Reset zoom" onClick={() => setModalZoom(null)} style={{ width: 'auto', padding: '0 6px', fontSize: '.68rem' }}>Fit</button>}
+                </div>
                 {!isMobile && <button className="btn btn-primary btn-sm" onClick={handlePrint} style={{ gap: 5 }}><Download size={13} /> {canEditResume?'Download PDF':'Unlock editing & downloads'}</button>}
                 <button className="modal-close" onClick={() => setShowPreviewModal(false)}><X size={16} strokeWidth={2} /></button>
               </div>
             </div>
 
-            {/* Scrollable resume preview — auto-fitted zoom on mobile */}
+            {/* Scrollable resume preview — supports zoom & multi-page scrolling */}
             <div style={{
-              flex: 1, overflowY: 'auto', overflowX: 'hidden',
+              flex: 1, overflowY: 'auto', overflowX: 'auto',
               background: '#c8c7c0', borderRadius: 10,
               padding: isMobile ? '14px 8px' : 20,
-              display: 'flex', justifyContent: 'center',
-            }}>
-              <div style={{ width: mobileModalW, height: mobileModalH, overflow: 'hidden', flexShrink: 0 }}>
-                <div style={{ transform: `scale(${mobileModalZoom})`, transformOrigin: 'top left', width: A4_W_PX }}>
-                <ResumePreview data={['starter', 'pro'].includes(user?.plan) ? data : templateSample} template={template} />
+              display: 'flex', justifyContent: 'center', alignItems: 'flex-start',
+              userSelect: !canEditResume ? 'none' : undefined,
+            }} onContextMenu={e => { if (!canEditResume) e.preventDefault(); }}>
+              <div style={{ width: Math.round(A4_W_PX * (modalZoom ?? mobileModalZoom)), minHeight: Math.round(A4_H_PX * (modalZoom ?? mobileModalZoom)), flexShrink: 0 }}>
+                <div style={{ transform: `scale(${modalZoom ?? mobileModalZoom})`, transformOrigin: 'top left', width: A4_W_PX }}>
+                <ResumePreview data={canEditResume || hasAtsPreview ? data : templateSample} template={template} />
                 </div>
               </div>
             </div>
@@ -1099,8 +1107,8 @@ export default function App() {
       )}
 
       {/* ── LEGAL MODALS ── */}
-      {showPrivacy && <PrivacyPolicyModal onClose={() => setShowPrivacy(false)} />}
-      {showTerms   && <TermsModal        onClose={() => setShowTerms(false)} />}
+      {showPrivacy && <PrivacyPolicyModal policyUrl={workspaceConfig.privacy_policy_url} supportEmail={workspaceConfig.support_email} onClose={() => setShowPrivacy(false)} />}
+      {showTerms && <TermsModal policyUrl={workspaceConfig.terms_url} onClose={() => setShowTerms(false)} />}
 
       </div>{/* end .app */}
     </>

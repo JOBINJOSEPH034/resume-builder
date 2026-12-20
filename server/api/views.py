@@ -1,4 +1,4 @@
-from rest_framework.decorators import api_view, permission_classes, authentication_classes
+from rest_framework.decorators import api_view, permission_classes, authentication_classes, throttle_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
@@ -8,10 +8,14 @@ from django.contrib.auth import authenticate
 from django_ratelimit.decorators import ratelimit
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
+from django.core.validators import validate_email
+from django.core.exceptions import ValidationError
+import hmac
 import logging
 import os
 from .models import Transaction, Offer, UserProfile, PromoCode
-from .workspace import config, download_limit
+from .workspace import config, download_limit, WritingThrottle
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -23,6 +27,8 @@ from .workspace import config, download_limit
 def register(request):
     """Register a new user with name, email, password."""
     data = request.data
+    if any(not isinstance(data.get(key,''),str) for key in ('first_name','last_name','email','password')):
+        return Response({'error':'Please enter valid text for your account details.'},status=400)
     first_name = data.get('first_name', '').strip()
     last_name = data.get('last_name', '').strip()
     email = data.get('email', '').strip().lower()
@@ -31,7 +37,13 @@ def register(request):
     if not email or not password:
         return Response({'error': 'Email and password are required.'}, status=status.HTTP_400_BAD_REQUEST)
 
-    if User.objects.filter(username=email).exists():
+    try:
+        validate_email(email)
+    except ValidationError:
+        return Response({'error':'Enter a valid email address.'},status=400)
+    if len(email)>254 or len(first_name)>150 or len(last_name)>150 or len(password)>128:
+        return Response({'error':'Account details exceed the allowed length.'},status=400)
+    if User.objects.filter(Q(username=email)|Q(email__iexact=email)).exists():
         return Response({'error': 'An account with this email already exists.'}, status=status.HTTP_400_BAD_REQUEST)
 
     if len(password) < 8 or not any(char.isdigit() for char in password) or not any(char.isalpha() for char in password):
@@ -75,7 +87,8 @@ def login_view(request):
     email = data.get('email', '').strip().lower()
     password = data.get('password', '')
 
-    user = authenticate(username=email, password=password)
+    matches = list(User.objects.filter(email__iexact=email)[:2])
+    user = authenticate(username=matches[0].username, password=password) if len(matches)==1 else None
     if not user:
         return Response({'error': 'Invalid email or password.'}, status=status.HTTP_401_UNAUTHORIZED)
 
@@ -113,7 +126,7 @@ def logout_view(request):
     except Exception:
         pass
     response = Response({'message': 'Logged out successfully.'})
-    response.delete_cookie('rf_session')
+    response.delete_cookie('rf_session', samesite='Lax' if settings.DEBUG else 'None')
     return response
 
 
@@ -126,7 +139,7 @@ def me(request):
     plan = profile.plan if profile else 'free'
     cfg = config()
     dl_limit = None if plan == 'pro' else (cfg.starter_download_limit if plan == 'starter' else 0)
-    ats_limit = None if plan == 'pro' else (cfg.starter_ats_limit if plan == 'starter' else 0)
+    ats_limit = None if plan == 'pro' else (cfg.starter_ats_limit if plan == 'starter' else cfg.free_ats_limit)
     return Response({
         'id': user.id,
         'email': user.email,
@@ -134,7 +147,7 @@ def me(request):
         'plan': plan,
         'downloads_used': profile.downloads_used if profile else 0,
         'download_limit': dl_limit,
-        'ats_reports_used': profile.ats_reports_used if profile else 0,
+        'ats_reports_used': (profile.ats_reports_used if plan in ('starter','pro') else profile.free_checks_used) if profile else 0,
         'ats_report_limit': ats_limit,
         'can_use_linkedin': plan == 'pro',
         'can_use_ai': plan == 'pro',
@@ -193,12 +206,11 @@ def track_download(request):
 @permission_classes([IsAuthenticated])
 def delete_account(request):
     """
-    Permanently deletes the authenticated user's account and ALL associated data.
-    This satisfies the GDPR 'Right to Erasure' requirement.
+    Permanently deletes the authenticated user's account and associated data.
     The user must confirm by sending { "confirm": true } in the request body.
     """
     confirm = request.data.get('confirm', False)
-    if not confirm:
+    if confirm is not True:
         return Response(
             {'error': 'Confirmation required. Send { "confirm": true } to permanently delete your account.'},
             status=status.HTTP_400_BAD_REQUEST
@@ -217,7 +229,7 @@ def delete_account(request):
     user.delete()
 
     response = Response({'message': 'Account permanently deleted.'}, status=status.HTTP_200_OK)
-    response.delete_cookie('rf_session')
+    response.delete_cookie('rf_session', samesite='Lax' if settings.DEBUG else 'None')
     return response
 
 
@@ -241,7 +253,7 @@ def upgrade_plan(request):
                 user.profile.plan = txn.plan
             user.profile.save()
             return Response({
-                'message': 'Successfully upgraded to Pro',
+                'message': f'Successfully upgraded to {user.profile.plan.title()}',
                 'user': {
                     'id': user.id,
                     'email': user.email,
@@ -274,22 +286,36 @@ llm_model = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
 @ratelimit(key='user_or_ip', rate='10/m', block=True)
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
+@throttle_classes([WritingThrottle])
 def optimize_resume(request):
     """
     Takes the user's resume and JD, checks if user is on Pro plan,
     then rewrites bullet points using LLM.
     """
-    if not config().ai_enabled:
+    cfg = config()
+    if not cfg.ai_enabled:
         return Response({'error': 'AI assistance is disabled by the administrator.'}, status=403)
     if not (hasattr(request.user, 'profile') and request.user.profile.plan == 'pro'):
         return Response({'error': 'AI Resume Optimization is exclusively available on the ₹499 Pro plan.'}, status=status.HTTP_403_FORBIDDEN)
     from .ai import client_config
-    connection = client_config()
+    connection = client_config(cfg)
     llm_api_key, llm_base_url, llm_model = connection['api_key'], connection['base_url'], connection['model']
     try:
         data = request.data
-        resume_data = data.get('resumeData', {})
         job_desc = data.get('jobDesc', '')
+        bullets = data.get('experienceBullets')
+        if bullets is None:
+            resume_data = data.get('resumeData', {})
+            experience = resume_data.get('experience', []) if isinstance(resume_data, dict) else None
+            if not isinstance(experience, list) or len(experience) > 100 or not all(isinstance(row, dict) for row in experience):
+                return Response({'error': 'Provide up to 100 experience entries.'}, status=400)
+            bullets = [row.get('bullets', '') for row in experience]
+        if not isinstance(job_desc, str) or len(job_desc) > 20000:
+            return Response({'error': 'Job description must be text under 20,000 characters.'}, status=400)
+        if (not isinstance(bullets, list) or len(bullets) > 100
+                or not all(isinstance(value, str) for value in bullets)
+                or sum(map(len, bullets)) > 20000):
+            return Response({'error': 'Provide experience bullets under 20,000 characters total.'}, status=400)
 
         if not llm_api_key and not llm_base_url.startswith("http://localhost"):
             return Response({'error': 'LLM API not configured on server.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
@@ -306,7 +332,7 @@ def optimize_resume(request):
         {job_desc}
 
         Here is the user's current experience bullet points:
-        {[exp.get('bullets', '') for exp in resume_data.get('experience', [])]}
+        {bullets}
 
         Rewrite these bullet points to better match the job description's keywords without making up false experience. Make them sound professional, action-oriented, and highlight the matching skills.
         Return the exact rewritten bullets in plain text, do NOT wrap in markdown or json. Use simple dashes or bullet points.
@@ -328,23 +354,25 @@ def optimize_resume(request):
 @ratelimit(key='user_or_ip', rate='10/m', block=True)
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
+@throttle_classes([WritingThrottle])
 def parse_resume(request):
     """
     Takes extracted resume text and uses LLM to parse it into a structured JSON
     format that matches the frontend's initData schema.
     """
-    if not config().ai_enabled:
+    cfg = config()
+    if not cfg.ai_enabled:
         return Response({'error': 'AI assistance is disabled by the administrator.'}, status=403)
     if not (hasattr(request.user, 'profile') and request.user.profile.plan == 'pro'):
         return Response({'error': 'AI Resume Parsing is exclusively available on the ₹499 Pro plan.'}, status=status.HTTP_403_FORBIDDEN)
     from .ai import client_config
-    connection = client_config()
+    connection = client_config(cfg)
     llm_api_key, llm_base_url, llm_model = connection['api_key'], connection['base_url'], connection['model']
     try:
         data = request.data
         resume_text = data.get('text', '')
 
-        if not resume_text or len(resume_text.strip()) < 50:
+        if not isinstance(resume_text, str) or len(resume_text.strip()) < 50:
             return Response({'error': 'Resume text is too short or empty.'}, status=status.HTTP_400_BAD_REQUEST)
             
         if len(resume_text) > 20000:
@@ -424,17 +452,15 @@ def apply_promo_code(request):
     return Response({'error': 'Discount codes are not enabled. Choose Basic or Pro.'}, status=400)
 
 
-@api_view(['POST', 'GET'])
+@api_view(['POST'])
 def run_migrations(request):
     """
-    Securely runs pending Django migrations against the production database.
-    Requires the MIGRATE_SECRET environment variable to be set and passed as
-    the 'secret' query parameter or JSON body field.
+    Runs pending Django migrations against the configured database.
+    Requires MIGRATE_SECRET to be set in the environment and supplied via the
+    X-Migrate-Secret header or JSON body {"secret": "..."} (never via URL query
+    parameters, which can leak into server logs and browser history).
 
-    Usage: GET /api/migrate/?secret=YOUR_SECRET
-    or:    POST /api/migrate/ with body { "secret": "YOUR_SECRET" }
-
-    REMOVE or DISABLE this endpoint after running migrations in production.
+    REMOVE or leave MIGRATE_SECRET unset after running migrations in production.
     """
     migrate_secret = os.environ.get('MIGRATE_SECRET', '')
     if not migrate_secret:
@@ -443,9 +469,8 @@ def run_migrations(request):
             status=status.HTTP_503_SERVICE_UNAVAILABLE
         )
 
-    # Accept secret from query param or request body
-    provided_secret = request.query_params.get('secret') or request.data.get('secret', '')
-    if provided_secret != migrate_secret:
+    provided_secret = request.headers.get('X-Migrate-Secret') or request.data.get('secret', '')
+    if not isinstance(provided_secret, str) or not hmac.compare_digest(provided_secret, migrate_secret):
         return Response({'error': 'Invalid secret.'}, status=status.HTTP_403_FORBIDDEN)
 
     try:
@@ -459,10 +484,10 @@ def run_migrations(request):
             'message': 'Migrations completed.',
             'output': output,
         })
-    except Exception as e:
-        logging.error(f"run_migrations error: {e}", exc_info=True)
+    except Exception:
+        logging.error("run_migrations error", exc_info=True)
         return Response(
-            {'error': str(e)},
+            {'error': 'Migration failed. Check server logs for details.'},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
 

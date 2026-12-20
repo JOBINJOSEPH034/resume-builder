@@ -21,22 +21,7 @@ async function safeJson(res) {
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [offer, setOffer] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
-
-  const fetchOffer = useCallback(async () => {
-    try {
-      const res = await fetch(`${API}/offer/`);
-      if (res.ok) {
-        const data = await safeJson(res);
-        setOffer(data.is_active ? data : null);
-      } else {
-        setOffer(null);
-      }
-    } catch {
-      setOffer(null);
-    }
-  }, []);
 
   // Fetch current user with stored cookie
   const fetchMe = useCallback(async () => {
@@ -59,7 +44,6 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     const init = async () => {
       setIsLoading(true);
-      await fetchOffer();
       await fetchMe();
       setIsLoading(false);
     };
@@ -76,7 +60,6 @@ export function AuthProvider({ children }) {
     const data = await safeJson(res);
     if (!res.ok) throw new Error(data.error || 'Registration failed');
     setUser(data.user);
-    await fetchOffer();
     return data.user;
   };
 
@@ -90,7 +73,6 @@ export function AuthProvider({ children }) {
     const data = await safeJson(res);
     if (!res.ok) throw new Error(data.error || 'Login failed');
     setUser(data.user);
-    await fetchOffer();
     return data.user;
   };
 
@@ -208,7 +190,7 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, offer, isLoading, login, logout, register, fetchMe, fetchOffer, upgradeToPro, applyPromoCode, trackDownload, trackAts, deleteAccount }}>
+    <AuthContext.Provider value={{ user, isLoading, login, logout, register, fetchMe, upgradeToPro, applyPromoCode, trackDownload, trackAts, deleteAccount }}>
       {children}
     </AuthContext.Provider>
   );

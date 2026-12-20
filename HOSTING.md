@@ -43,15 +43,15 @@ Create an administrator with `python server/manage.py createsuperuser`, then ope
   cover letters, including ownership. Regular users only access their own data.
 - Legacy free offers and promo redemption are disabled; there is no free plan.
 - **Transactions:** inspect pending, captured and failed payments.
+- **Resume checks:** inspect saved assessment snapshots and control the unpaid
+  comparison allowance. Deleting a report does not refund its usage counter.
 
 The standard Django admin login, permissions and CRUD forms are retained with Ready Candidate branding and improved spacing/colors. Workspace settings can switch Resume Studio, LinkedIn, Cover Letters and learning content on or off. Set `FRONTEND_URL` to your production frontend for the admin's preview link.
 
-On this computer the old venv points to a removed Python installation. The bundled Python can run `scripts/manage_local.py` instead of `server/manage.py`; it uses the existing packages plus repaired same-version HTTP dependencies in `.runtime/python-deps`. For production, create a fresh Python environment and install `server/requirements.txt`.
-
-Local command in PowerShell (replace `runserver` with `createsuperuser` to create your administrator):
+Create a Python virtual environment, install `server/requirements.txt`, and run Django directly (replace `runserver` with `createsuperuser` to create your administrator):
 
 ```powershell
-& "$env:USERPROFILE\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" scripts\manage_local.py runserver 127.0.0.1:8010 --noreload
+python server\manage.py runserver 127.0.0.1:8010 --noreload
 ```
 
 Career Path, interview tools and job/application tracking are not part of this
@@ -73,6 +73,14 @@ version's navigation, models or API routes.
 
 ## External integrations
 
+Production requires a PostgreSQL `DATABASE_URL` with `DEBUG=False`. Set
+`REDIS_URL` for a shared throttle cache across workers or instances.
+`GET /api/ready/` checks database connectivity and returns HTTP 503 on failure.
+
+Live Razorpay checkout also requires the webhook secret, the workspace support
+email, and the published HTTPS links `PRIVACY_POLICY_URL`, `TERMS_URL` and
+`REFUND_POLICY_URL`. Set the policy links in the backend environment.
+
 AI uses server-only `LLM_API_KEY`, `LLM_BASE_URL`, and `LLM_MODEL`. Without them,
 manual writing and saving work, and the UI reports that AI is unavailable.
 Never put a private API key in a `VITE_` environment variable.
@@ -91,6 +99,14 @@ Configure keys in the backend environment, never in frontend code or chat. Admin
 
 Reference: [Razorpay Python integration and verification](https://razorpay.com/docs/server-integration/python/test-app/).
 
+## Google sign-up and sign-in
+
+Create an OAuth **Web application** client in Google Cloud and set `GOOGLE_CLIENT_ID` in the backend environment (or ignored `server/.env.local`). Add `http://127.0.0.1:5175` and `http://localhost:5175` as authorized JavaScript origins for development; add the exact HTTPS frontend origin for production. Configure the consent screen and test users while the Google project is in testing. This integration uses Google Identity Services popup ID tokens and needs the client ID, not a client secret or a Gmail password. An email address alone is insufficient to enable Google login.
+
+The backend verifies Google's token signature, issuer, audience, expiry and verified email, plus a browser-bound single-use nonce. Google subject IDs are stored separately from email addresses. Existing email/password accounts must sign in first and explicitly connect the matching Google account under My account. New Google accounts start without a paid plan. Email registration and email password recovery remain available. Google sign-in becomes available automatically after configuring the client ID and restarting Django; actual Google account sign-in needs OAuth configuration and user verification.
+
+Reference: [Google server token verification](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
+
 ## Email verification and AI services
 
 Local backend credentials may be stored in `server/.env.local`, which Git ignores. Django loads this file without overriding deployment environment variables. Never store Razorpay secrets in the root frontend environment or any `VITE_` variable. Restart Django after changing local credentials. Local test-mode checkout has been verified with unpaid Basic and Pro orders; completing a simulated payment and configuring the separate webhook secret remain necessary before live use.
@@ -108,6 +124,27 @@ YouTube lessons play in privacy-enhanced embedded players on the learning page, 
 Writing/checkout throttles use Django's cache. For reliable enforcement across
 multiple production instances, configure a shared Django cache. The default
 LocMemCache enforces limits only within one backend instance.
+
+## Production launch gate
+
+Do not accept live payments until all of the following are complete:
+
+- exact production hosts/origins, HTTPS, PostgreSQL, migrations, backups and a
+  successful restore exercise;
+- a new Razorpay live key pair and webhook secret, a verified webhook delivery,
+  and successful/cancelled/failed/replayed checkout tests;
+- Google OAuth production origin and consent-screen approval, SMTP delivery and
+  OTP recovery tests, and the selected AI provider's privacy/retention review;
+- final business identity, support address, Privacy Policy, Terms, Refund and
+  Cancellation Policy, ATS/AI disclaimer, retention periods and tax/invoice rules;
+- mobile tests for registration, checkout, resume editing, all 50 template PDFs,
+  ATS checking, account deletion and password recovery.
+
+The included legal text is a product draft, not legal advice. Replace its marked
+operator, retention and refund details with approved business information before
+launch. Browser session replay is intentionally disabled. Error monitoring is
+opt-in through `VITE_SENTRY_DSN`, excludes default personal information, and must
+not be configured to capture resume text or request bodies.
 
 Validation: `npm run build` and `python server/manage.py test api.test_workspace`.
 

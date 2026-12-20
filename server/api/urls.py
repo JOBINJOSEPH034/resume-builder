@@ -1,7 +1,13 @@
 from django.urls import path
-from . import views, workspace, recovery, ai
+from . import views, workspace, recovery, ai, google_auth, resume_check
 
 urlpatterns = [
+    path('resume-check/requirements/',resume_check.requirements),
+    path('resume-check/',resume_check.reports),
+    path('resume-check/<int:pk>/',resume_check.detail),
+    path('auth/google/config/', google_auth.configuration),
+    path('auth/google/challenge/', google_auth.challenge),
+    path('auth/google/', google_auth.sign_in),
     path('workspace/assist/', ai.assist),
     path('workspace/linkedin/import/', ai.import_linkedin),
     path('auth/recovery/request/', recovery.request_code),

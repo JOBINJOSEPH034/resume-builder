@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import uuid
+from urllib.parse import urlsplit
 
 from django.db import transaction
 from django.shortcuts import get_object_or_404
@@ -84,10 +85,14 @@ def public_config(request):
         'starter_price', 'pro_price',
         'starter_resume_limit', 'pro_resume_limit',
         'starter_ats_limit', 'starter_download_limit',
+        'free_ats_limit','resume_check_enabled',
         'resume_enabled', 'linkedin_enabled', 'cover_enabled', 'learning_enabled',
-        'ai_enabled', 'support_email'
+        'support_email'
     ]} | {
-        'payments_enabled': cfg.payments_enabled and bool(os.getenv('RAZORPAY_KEY_ID') and os.getenv('RAZORPAY_KEY_SECRET')),
+        'ai_enabled': cfg.ai_enabled and bool(os.getenv('LLM_API_KEY')),
+        'linkedin_import_enabled': bool(os.getenv('LINKEDIN_PROFILE_API_URL', '').startswith('https://') and os.getenv('LINKEDIN_PROFILE_API_KEY')),
+        'payments_enabled': checkout_enabled(cfg),
+        **policy_links(),
     })
 
 
@@ -105,17 +110,20 @@ def tutorials(request):
 @permission_classes([IsAuthenticated])
 def resumes(request):
     if request.method == 'GET':
-        return Response(ResumeSerializer(Resume.objects.filter(user=request.user).order_by('-updated_at'), many=True).data)
-    if not config().resume_enabled:
+        rows = Resume.objects.filter(user=request.user).order_by('-updated_at')
+        if request.query_params.get('summary') == '1':
+            return Response(list(rows.values('id', 'title', 'template', 'created_at', 'updated_at')))
+        return Response(ResumeSerializer(rows, many=True).data)
+    cfg = config()
+    if not cfg.resume_enabled:
         return Response({'error': 'Resume editing is temporarily disabled by the administrator.'}, status=403)
     with transaction.atomic():
         # Lock the account before counting to enforce limits on concurrent saves.
         profile = type(request.user.profile).objects.select_for_update().get(user=request.user)
         if profile.plan not in ('starter', 'pro'):
             return Response({'error': 'Choose Basic or Pro to save your resume.'}, status=402)
-        cfg = config()
-        limit = cfg.pro_resume_limit if profile.plan == 'pro' else cfg.starter_resume_limit if profile.plan == 'starter' else cfg.free_resume_limit
-        if Resume.objects.filter(user=request.user).count() >= limit:
+        limit = cfg.pro_resume_limit if profile.plan == 'pro' else cfg.starter_resume_limit
+        if limit <= 0 or Resume.objects.filter(user=request.user).order_by()[limit - 1:limit].exists():
             return Response({'error': 'Your saved resume limit is reached. Update an existing resume or manage your plan.'}, status=403)
         serializer = ResumeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -145,27 +153,31 @@ def resume_detail(request, pk):
 @permission_classes([IsAuthenticated])
 def documents(request):
     if request.method == 'GET':
-        return Response(DocumentSerializer(WorkspaceDocument.objects.filter(user=request.user).order_by('-updated_at'), many=True).data)
+        rows = WorkspaceDocument.objects.filter(user=request.user).order_by('-updated_at')
+        if request.query_params.get('summary') == '1':
+            return Response(list(rows.values('id', 'kind', 'title', 'updated_at')))
+        return Response(DocumentSerializer(rows, many=True).data)
     kind = request.data.get('kind')
     cfg = config()
     if (kind == 'linkedin' and not cfg.linkedin_enabled) or (kind == 'cover' and not cfg.cover_enabled):
         return Response({'error': 'This writing service is temporarily disabled.'}, status=403)
     if request.user.profile.plan != 'pro':
         return Response({'error': 'Writing services require Pro.'}, status=403)
-    if WorkspaceDocument.objects.filter(user=request.user).count() >= 100:
+    if WorkspaceDocument.objects.filter(user=request.user).order_by()[99:100].exists():
         return Response({'error': 'Document limit reached. Delete an older draft first.'}, status=403)
-    if request.data.get('kind') == 'linkedin' and getattr(request.user, 'profile', None) and request.user.profile.plan != 'pro':
-        return Response({'error': 'LinkedIn Studio is exclusively available on the ₹499 Pro plan.'}, status=403)
     serializer = DocumentSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     serializer.save(user=request.user)
     return Response(serializer.data, status=201)
 
 
-@api_view(['DELETE'])
+@api_view(['GET', 'DELETE'])
 @permission_classes([IsAuthenticated])
 def document_detail(request, pk):
-    get_object_or_404(WorkspaceDocument, pk=pk, user=request.user).delete()
+    row = get_object_or_404(WorkspaceDocument, pk=pk, user=request.user)
+    if request.method == 'GET':
+        return Response(DocumentSerializer(row).data)
+    row.delete()
     return Response(status=204)
 
 
@@ -183,8 +195,6 @@ def generate(request):
         return Response({'error': 'This writing service is temporarily disabled.'}, status=403)
     if task not in ('linkedin', 'cover'):
         return Response({'error': 'Choose a supported writing task.'}, status=400)
-    if task == 'linkedin' and request.user.profile.plan != 'pro':
-        return Response({'error': 'LinkedIn Studio is exclusively available on the ₹499 Pro plan.'}, status=403)
     resume = request.data.get('resume')
     try:
         validate_resume(resume)
@@ -202,7 +212,7 @@ def generate(request):
     from .ai import complete_json
     fields = 'headline, about, experience' if task == 'linkedin' else 'letter'
     try:
-        content = complete_json(f'Write a {task} draft using only supplied facts. Return text fields: {fields}. For cover letters, tailor to the supplied role and company; mark missing details as placeholders.', {'resume':resume,'context':context,'source_text':source_text})
+        content = complete_json(f'Write a {task} draft using only supplied facts. Return text fields: {fields}. For cover letters, tailor to the supplied role and company; mark missing details as placeholders.', {'resume':resume,'context':context,'source_text':source_text}, cfg=cfg)
         required = ['headline', 'about', 'experience'] if task == 'linkedin' else ['letter']
         if not isinstance(content, dict) or any(not isinstance(content.get(k), str) for k in required):
             raise ValueError('Invalid model output')
@@ -210,6 +220,27 @@ def generate(request):
     except Exception:
         logging.getLogger(__name__).exception('Workspace AI generation failed')
         return Response({'error': 'Writing assistance is temporarily unavailable. Your existing draft is unchanged.'}, status=502)
+
+
+def policy_links():
+    links = {}
+    for name in ('privacy_policy_url', 'terms_url', 'refund_policy_url'):
+        value = os.getenv(name.upper(), '')
+        try:
+            url = urlsplit(value)
+            links[name] = value if url.scheme == 'https' and url.hostname and not url.username and not url.password else ''
+        except ValueError:
+            links[name] = ''
+    return links
+
+
+def checkout_enabled(cfg):
+    key_id = os.getenv('RAZORPAY_KEY_ID', '')
+    if not (cfg.payments_enabled and key_id and os.getenv('RAZORPAY_KEY_SECRET')):
+        return False
+    if key_id.startswith('rzp_live_'):
+        return bool(os.getenv('RAZORPAY_WEBHOOK_SECRET') and cfg.support_email and all(policy_links().values()))
+    return True
 
 
 def payment_client():
@@ -227,7 +258,7 @@ def payment_client():
 @throttle_classes([CheckoutThrottle])
 def payment_order(request):
     cfg = config()
-    if not cfg.payments_enabled or not os.getenv('RAZORPAY_KEY_ID') or not os.getenv('RAZORPAY_KEY_SECRET'):
+    if not checkout_enabled(cfg):
         return Response({'error': 'Online checkout is not enabled yet.'}, status=503)
     target_plan = request.data.get('plan', 'pro')
     if target_plan not in ('starter', 'pro'):
@@ -250,6 +281,7 @@ def payment_order(request):
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
+@throttle_classes([CheckoutThrottle])
 def payment_verify(request):
     required = ['razorpay_order_id', 'razorpay_payment_id', 'razorpay_signature']
     if any(not isinstance(request.data.get(k), str) or len(request.data[k]) > 255 for k in required):

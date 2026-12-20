@@ -11,16 +11,25 @@ This is the most reliable approach for Vercel's @vercel/python runtime because:
 import os
 
 from django.core.wsgi import get_wsgi_application
+from django.conf import settings
 
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')
 
 _django_app = get_wsgi_application()
 
-# Frontend origin — reads from env var, falls back to production URL
-FRONTEND_ORIGIN = os.environ.get(
-    'FRONTEND_URL',
-    'https://resume-builder-ytvj.vercel.app'
-)
+_configured_origins = {
+    value.strip().rstrip('/')
+    for value in os.environ.get('CORS_ALLOWED_ORIGINS', '').split(',')
+    if value.strip()
+}
+_frontend_origin = os.environ.get('FRONTEND_URL', '').strip().rstrip('/')
+if _frontend_origin:
+    _configured_origins.add(_frontend_origin)
+if settings.DEBUG:
+    _configured_origins.update({
+        'http://localhost:5173', 'http://127.0.0.1:5173',
+        'http://localhost:5175', 'http://127.0.0.1:5175',
+    })
 
 
 class CORSMiddleware:
@@ -36,8 +45,9 @@ class CORSMiddleware:
         self.app = app
 
     def _cors_headers(self, environ):
-        # Echo the actual request Origin if present; otherwise use known frontend
-        origin = environ.get('HTTP_ORIGIN') or FRONTEND_ORIGIN
+        origin = environ.get('HTTP_ORIGIN', '').rstrip('/')
+        if origin not in _configured_origins:
+            return []
         return [
             ('Access-Control-Allow-Origin', origin),
             ('Access-Control-Allow-Credentials', 'true'),
@@ -45,6 +55,7 @@ class CORSMiddleware:
             ('Access-Control-Allow-Headers',
              'Content-Type, Authorization, X-CSRFToken, X-Requested-With'),
             ('Access-Control-Max-Age', '86400'),
+            ('Vary', 'Origin'),
         ]
 
     def __call__(self, environ, start_response):

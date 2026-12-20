@@ -7,19 +7,17 @@ import './components/ReadyWorkspace.css'
 
 import { AuthProvider } from './AuthContext.jsx'
 
-// Initialize Sentry for error tracking.
-// TODO: Replace with your actual Sentry DSN before production launch.
-Sentry.init({
-  dsn: "", // e.g. "https://examplePublicKey@o0.ingest.sentry.io/0"
-  integrations: [
-    Sentry.browserTracingIntegration(),
-    Sentry.replayIntegration(),
-  ],
-  tracesSampleRate: 1.0, 
-  tracePropagationTargets: ["localhost", /^https:\/\/your-backend\.vercel\.app\/api/],
-  replaysSessionSampleRate: 0.1, 
-  replaysOnErrorSampleRate: 1.0,
-});
+// Error monitoring is opt-in. Session replay is deliberately not enabled because
+// this application handles resumes and other sensitive candidate information.
+const sentryDsn = import.meta.env.VITE_SENTRY_DSN;
+if (sentryDsn) {
+  Sentry.init({
+    dsn: sentryDsn,
+    integrations: [Sentry.browserTracingIntegration()],
+    tracesSampleRate: Number(import.meta.env.VITE_SENTRY_TRACE_RATE || 0.05),
+    sendDefaultPii: false,
+  });
+}
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

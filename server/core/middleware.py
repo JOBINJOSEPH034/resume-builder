@@ -49,6 +49,7 @@ class CORSMiddleware:
 
         if is_allowed:
             response['Access-Control-Allow-Origin'] = origin
+            response['Vary'] = 'Origin'
             response['Access-Control-Allow-Credentials'] = 'true'
             response['Access-Control-Allow-Methods'] = 'GET, POST, PUT, PATCH, DELETE, OPTIONS'
             response['Access-Control-Allow-Headers'] = (

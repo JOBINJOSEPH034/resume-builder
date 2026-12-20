@@ -159,7 +159,7 @@ export function JobDescSection({ jobDesc, setJobDesc, data, onKeywordsChange, te
 
   const displayedMissing = showAll ? missing : missing.slice(0, 10);
   
-  const { user, offer } = useAuth();
+  const { user } = useAuth();
   const [isOptimizing, setIsOptimizing] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [aiError, setAiError] = useState('');
@@ -197,7 +197,7 @@ export function JobDescSection({ jobDesc, setJobDesc, data, onKeywordsChange, te
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ resumeData: data, jobDesc })
+        body: JSON.stringify({ experienceBullets: data.experience.map(entry => entry.bullets || ''), jobDesc })
       });
       const result = await res.json();
       

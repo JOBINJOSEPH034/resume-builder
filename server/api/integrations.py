@@ -8,6 +8,7 @@ def integration_readiness():
         ('Razorpay checkout', ('RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET')),
         ('AI assistance', ('LLM_API_KEY',)),
         ('LinkedIn URL import', ('LINKEDIN_PROFILE_API_URL', 'LINKEDIN_PROFILE_API_KEY')),
+        ('Google sign-in', ('GOOGLE_CLIENT_ID',)),
     ]
     result = []
     for label, names in groups:

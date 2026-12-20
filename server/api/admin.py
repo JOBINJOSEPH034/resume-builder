@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.models import User
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+from .models import ResumeCheck
 from .models import UserProfile, Offer, Resume, Transaction, PromoCode, WorkspaceDocument, TutorialVideo, WorkspaceSettings
 
 admin.site.site_header = 'Ready Candidate Administration'
@@ -27,9 +28,9 @@ class WorkspaceSettingsAdmin(admin.ModelAdmin):
 
     fieldsets = (
         ('Dashboard', {'fields': ('dashboard_title', 'dashboard_description', 'announcement', 'support_email')}),
-        ('Workspace services', {'fields': ('resume_enabled', 'linkedin_enabled', 'cover_enabled', 'learning_enabled')}),
+        ('Workspace services', {'fields': ('resume_enabled', 'resume_check_enabled', 'linkedin_enabled', 'cover_enabled', 'learning_enabled')}),
         ('Plans & Pricing', {'fields': ('starter_price', 'pro_price')}),
-        ('Plan limits', {'fields': ('starter_resume_limit', 'pro_resume_limit', 'starter_ats_limit', 'starter_download_limit')}),
+        ('Plan limits', {'fields': ('free_ats_limit', 'starter_resume_limit', 'pro_resume_limit', 'starter_ats_limit', 'starter_download_limit')}),
         ('Integrations', {'fields': ('ai_enabled', 'ai_model', 'ai_base_url', 'payments_enabled', 'integration_status'), 'description': 'Keys are configured securely on the server. Enable checkout only after adding Razorpay keys and the signed webhook.'}),
     )
 
@@ -58,7 +59,7 @@ class UserProfileInline(admin.StackedInline):
     model = UserProfile
     can_delete = False
     verbose_name_plural = 'Profile'
-    fields = ('plan', 'downloads_used', 'ats_reports_used', 'created_at')
+    fields = ('plan', 'downloads_used', 'free_checks_used', 'ats_reports_used', 'created_at')
     readonly_fields = ('created_at',)
 
 
@@ -139,3 +140,14 @@ class TransactionAdmin(admin.ModelAdmin):
 # Retain legacy records in the database; these promotions no longer grant access.
 admin.site.unregister(Offer)
 admin.site.unregister(PromoCode)
+
+
+@admin.register(ResumeCheck)
+class ResumeCheckAdmin(admin.ModelAdmin):
+    list_display=('title','user','created_at')
+    search_fields=('title','user__email')
+    readonly_fields=('user','digest','created_at','report','resume_text','job_description','requirements')
+    fields=('user','title','resume_text','job_description','requirements','report','digest','created_at')
+
+    def has_add_permission(self,request):
+        return False

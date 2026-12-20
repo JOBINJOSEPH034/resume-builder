@@ -1,7 +1,17 @@
 {
   "name": "resume-builder",
+  "description": "Ready Candidate — open-source React + Django resume builder with ATS resume checking, guided Q&A updates, and 50 resume templates.",
+  "license": "MIT",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JOBINJOSEPH034/resume-builder.git"
+  },
+  "homepage": "https://github.com/JOBINJOSEPH034/resume-builder#readme",
+  "bugs": {
+    "url": "https://github.com/JOBINJOSEPH034/resume-builder/issues"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

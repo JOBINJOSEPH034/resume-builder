@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useAuth } from '../AuthContext.jsx';
 import PasswordRecovery from './PasswordRecovery.jsx';
+import GoogleSignIn from './GoogleSignIn.jsx';
 import { announce,readableMessage } from '../feedback.js';
 
 export default function AuthModal({ onClose, onSuccess }) {
@@ -76,6 +77,7 @@ export default function AuthModal({ onClose, onSuccess }) {
             >Register</button>
           </div>
 
+          {!recovery&&<><GoogleSignIn register={tab==='register'} onComplete={u=>onSuccess?.('login',u.name||u.email)}/><div className="rc-auth-divider"><span>or continue with email</span></div></>}
           {/* Form */}
           {recovery ? <PasswordRecovery onBack={() => setRecovery(false)} /> : <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             {tab === 'register' && (

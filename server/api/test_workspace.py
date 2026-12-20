@@ -92,6 +92,8 @@ class WorkspaceTests(TestCase):
         response = self.client.post('/api/resumes/', {'title': 'Design', 'template': 'classic', 'content_json': resume_data()}, format='json')
         self.assertEqual(response.status_code, 201)
         pk = response.data['id']
+        self.assertNotIn('content_json', self.client.get('/api/resumes/?summary=1').data[0])
+        self.assertIn('content_json', self.client.get(f'/api/resumes/{pk}/').data)
         self.assertEqual(self.client.patch(f'/api/resumes/{pk}/', {'title': 'Updated'}, format='json').status_code, 200)
         self.client.force_authenticate(self.bob)
         self.assertEqual(self.client.get('/api/resumes/').data, [])
@@ -107,8 +109,11 @@ class WorkspaceTests(TestCase):
 
     def test_private_documents_and_authentication(self):
         doc = WorkspaceDocument.objects.create(user=self.alice, title='Private', kind='cover', content={'letter': 'Private text'})
+        self.assertNotIn('content', self.client.get('/api/documents/?summary=1').data[0])
+        self.assertEqual(self.client.get(f'/api/documents/{doc.pk}/').data['content'], doc.content)
         self.client.force_authenticate(self.bob)
         self.assertEqual(self.client.get('/api/documents/').data, [])
+        self.assertEqual(self.client.get(f'/api/documents/{doc.pk}/').status_code, 404)
         self.assertEqual(self.client.delete(f'/api/documents/{doc.pk}/').status_code, 404)
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get('/api/resumes/').status_code, 401)
@@ -153,6 +158,23 @@ class WorkspaceTests(TestCase):
         self.assertEqual(response.data['starter_resume_limit'], 7)
         self.assertNotIn('secret', json.dumps(response.data))
         self.assertTrue(response.data['payments_enabled'])
+
+    @patch('api.workspace.payment_client')
+    def test_live_checkout_requires_webhook_and_published_policies(self, client):
+        WorkspaceSettings.objects.create(payments_enabled=True, support_email='support@example.com')
+        credentials = {'RAZORPAY_KEY_ID': 'rzp_live_example', 'RAZORPAY_KEY_SECRET': 'secret',
+                       'RAZORPAY_WEBHOOK_SECRET': '', 'PRIVACY_POLICY_URL': '', 'TERMS_URL': '', 'REFUND_POLICY_URL': ''}
+        with patch.dict('os.environ', credentials):
+            self.assertFalse(self.client.get('/api/workspace/config/').data['payments_enabled'])
+            self.assertEqual(self.client.post('/api/payments/orders/', {'plan': 'pro'}, format='json').status_code, 503)
+            client.assert_not_called()
+            with patch.dict('os.environ', {
+                'RAZORPAY_WEBHOOK_SECRET': 'webhook-secret',
+                'PRIVACY_POLICY_URL': 'https://example.com/privacy',
+                'TERMS_URL': 'https://example.com/terms',
+                'REFUND_POLICY_URL': 'https://example.com/refunds',
+            }):
+                self.assertTrue(self.client.get('/api/workspace/config/').data['payments_enabled'])
 
     @patch('api.workspace.payment_client')
     def test_checkout_uses_server_price_and_unique_receipts(self, client):

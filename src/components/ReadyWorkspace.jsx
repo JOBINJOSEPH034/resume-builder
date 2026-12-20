@@ -3,11 +3,12 @@ import { ArrowUpRight, ArrowRight, LayoutDashboard, FileText, Linkedin, Mail, Pl
 import { useAuth } from '../AuthContext.jsx';
 import { api } from '../api.js';
 import LearningMaterials from './LearningMaterials.jsx';
+import ResumeCheck from './ResumeCheck.jsx';
 import { readDocumentText } from '../fileText.js';
 import { askConfirmation } from '../feedback.js';
 
 const navigation = [
-  ['dashboard', 'Overview', LayoutDashboard], ['resume', 'Resume Studio', FileText],
+  ['dashboard', 'Overview', LayoutDashboard], ['check', 'ATS Resume Check', ShieldCheck], ['resume', 'Resume Studio', FileText],
   ['linkedin', 'LinkedIn Studio', Linkedin], ['cover', 'Cover Letters', Mail],
   ['tutorials', 'Learning library', Play], ['account', 'Account & plans', UserRound],
 ];
@@ -152,6 +153,18 @@ function WritingStudioContent({ kind, data, documents, setDocuments, cfg, onSign
     catch (err) { if (mounted.current) setError(err.message); }
     finally { if (mounted.current) setBusy(''); }
   };
+  const openDraft = async id => {
+    setBusy('open');
+    setError('');
+    try {
+      const item = await api(`/documents/${id}/`);
+      if (mounted.current) { setTitle(item.title); setDraft(item.content); }
+    } catch (err) {
+      if (mounted.current) setError(err.message);
+    } finally {
+      if (mounted.current) setBusy('');
+    }
+  };
   const remove = async id => {
     if (!await askConfirmation({title:'Delete this draft?',message:'This removes the saved draft from your account. Your current editable copy will remain.',confirmLabel:'Delete draft',danger:true})) return;
     try { await api(`/documents/${id}/`, { method: 'DELETE' }); setDocuments(previous => previous.filter(item => item.id !== id)); } catch (err) { setError(err.message); }
@@ -176,7 +189,7 @@ function WritingStudioContent({ kind, data, documents, setDocuments, cfg, onSign
     <div className="rc-page-heading"><div><span className="rc-eyebrow">{isLinkedIn ? 'MAKE A STRONG FIRST IMPRESSION' : 'MAKE THE INTRODUCTION PERSONAL'}</span><h1>{isLinkedIn ? 'Your story, professionally told.' : 'A letter that sounds like you.'}</h1><p>{isLinkedIn ? 'Turn your resume into a clear LinkedIn profile. Review, refine, then copy it to LinkedIn.' : 'Connect your experience to the opportunity. Build a draft, make it yours, and save it for later.'}</p></div></div>
     <div className="rc-studio-grid"><div className="rc-panel rc-form"><div className="rc-panel-heading"><h2>{isLinkedIn ? 'Profile workspace' : 'Letter workspace'}</h2><span className="rc-tag">Editable draft</span></div>
       <label>Draft title<input disabled={!!busy} maxLength={160} value={title} onChange={e => setTitle(e.target.value)} /></label>
-      {isLinkedIn&&<><label>Existing LinkedIn profile URL<input type="url" placeholder="https://www.linkedin.com/in/your-profile" value={profileUrl} maxLength={500} onChange={e=>{setProfileUrl(e.target.value);setReview([]);}} disabled={!!busy}/></label><button className="rc-button" onClick={importProfile} disabled={!!busy||!profileUrl}>Import profile details</button><p className="rc-fine">URL import requires a connected profile-data provider. You can also paste your profile text or upload your LinkedIn PDF export.</p></>}
+      {isLinkedIn&&cfg.linkedin_import_enabled&&<><label>Existing LinkedIn profile URL<input type="url" placeholder="https://www.linkedin.com/in/your-profile" value={profileUrl} maxLength={500} onChange={e=>{setProfileUrl(e.target.value);setReview([]);}} disabled={!!busy}/></label><button className="rc-button" onClick={importProfile} disabled={!!busy||!profileUrl}>Import profile details</button></>}
       <label>{isLinkedIn?'Upload profile export':'Upload your resume'}<input type="file" accept=".pdf,.docx,.txt" disabled={!!busy} onChange={e=>{uploadSource(e.target.files[0]);e.target.value='';}}/></label>
       <label>{isLinkedIn?'Existing profile text':'Resume source text'}<textarea rows={5} maxLength={20000} value={sourceText} disabled={!!busy} onChange={e=>{setSourceText(e.target.value);setReview([]);}} placeholder={isLinkedIn?'Paste your current headline, about, experience and skills.':'Upload a resume, paste its text, or use your current Resume Studio content.'}/></label>
       {isLinkedIn&&cfg.ai_enabled&&<button className="rc-button" onClick={reviewProfile} disabled={!!busy||!sourceText.trim()}>{busy==='review'?'Reviewing profile…':'Review existing profile'}</button>}
@@ -189,14 +202,15 @@ function WritingStudioContent({ kind, data, documents, setDocuments, cfg, onSign
       {fields.map(([key, label, rows]) => <label key={key}><span className="rc-label-row">{label}<button className="rc-text-button" type="button" aria-label={`Copy ${label.toLowerCase()}`} disabled={!draft[key]} onClick={() => copy(draft[key])}><Copy size={13} /> Copy</button></span><textarea aria-label={label} rows={rows} disabled={!!busy} value={draft[key] || ''} maxLength={20000} onChange={e => setDraft({ ...draft, [key]: e.target.value })} placeholder={`Write your ${label.toLowerCase()} here…`} /></label>)}
       <div className="rc-actions"><button className="rc-button rc-primary" disabled={!!busy} onClick={save}><Save size={16} /> {busy === 'save' ? 'Saving…' : 'Save a copy'}</button><button className="rc-button" onClick={() => copy(Object.values(draft).filter(Boolean).join('\n\n'))}>Copy all</button></div>
     </div><aside className="rc-studio-aside"><div className="rc-panel rc-guidance"><span className="rc-eyebrow">THE FINISHING TOUCHES</span><h2>{isLinkedIn ? 'A profile worth opening.' : 'Before you send.'}</h2>{(isLinkedIn ? ['Use a clear, recent profile photograph.', 'Choose a banner that reflects your field.', 'Lead with your role and the value you bring.', 'Add specific achievements to your experience.', 'Check your public profile URL and contact details.'] : ['Address the right company and role.', 'Include one relevant, specific example.', 'Keep it focused—ideally one page.', 'Remove placeholders and check all names.']).map((item, i) => <p className="rc-check-item" key={item}><span>{String(i + 1).padStart(2, '0')}</span>{item}</p>)}</div>
-      <div className="rc-panel"><h2>Saved drafts</h2>{documents.filter(item => item.kind === kind).length ? documents.filter(item => item.kind === kind).map(item => <div className="rc-saved-row" key={item.id}><button onClick={() => { setTitle(item.title); setDraft(item.content); }}><strong>{item.title}</strong><small>{new Date(item.updated_at).toLocaleDateString()}</small></button><button className="rc-icon-button" aria-label={`Delete ${item.title}`} onClick={() => remove(item.id)}><Trash2 size={15} /></button></div>) : <p className="rc-muted">Your saved drafts will appear here.</p>}</div>
+      <div className="rc-panel"><h2>Saved drafts</h2>{documents.filter(item => item.kind === kind).length ? documents.filter(item => item.kind === kind).map(item => <div className="rc-saved-row" key={item.id}><button onClick={() => openDraft(item.id)} disabled={!!busy}><strong>{item.title}</strong><small>{new Date(item.updated_at).toLocaleDateString()}</small></button><button className="rc-icon-button" aria-label={`Delete ${item.title}`} onClick={() => remove(item.id)}><Trash2 size={15} /></button></div>) : <p className="rc-muted">Your saved drafts will appear here.</p>}</div>
     </aside></div><section className="rc-section"><div className="rc-section-heading"><h2>Learn as you go</h2></div><TutorialList videos={videos} section={kind === 'cover' ? 'cover' : 'linkedin'} /></section>
   </>;
 }
 
-export default function ReadyWorkspace({ page, setPage, data, template, onLoad, onNew, onImport, onAccount, onSignIn, onTutorial, onPreview, onConfig, onRequestEditing, theme, toggleTheme, notify }) {
+export default function ReadyWorkspace({ page, setPage, data, template, hasAtsPreview, onLoad, onNew, onImport, onAccount, onSignIn, onTutorial, onPreview, onConfig, onRequestEditing, theme, toggleTheme, notify }) {
   const { user, fetchMe } = useAuth();
   const [cfg, setCfg] = useState(fallbackConfig);
+  const [checkDraft,setCheckDraft]=useState({owner:null,data:{}});
   const [resumes, setResumes] = useState([]);
   const [documents, setDocuments] = useState([]);
   const [videos, setVideos] = useState([]);
@@ -209,14 +223,52 @@ export default function ReadyWorkspace({ page, setPage, data, template, onLoad, 
   const [filter, setFilter] = useState('all');
   const currentUser = useRef(user?.id);
   currentUser.current = user?.id;
-  useEffect(() => { let live = true; Promise.all([api('/workspace/config/'), api('/tutorials/')]).then(([settings, list]) => { if (live) { setCfg(settings); onConfig?.(settings); setVideos(list); } }).catch(err => { if (live) setError(`Workspace content could not load: ${err.message}`); }); return () => { live = false; }; }, [onConfig]);
   useEffect(() => {
+    let live = true;
+    api('/workspace/config/', { credentials: 'omit' }).then(settings => {
+      if (live) { setCfg(settings); onConfig?.(settings); }
+    }).catch(err => { if (live) setError(err.message); });
+    return () => { live = false; };
+  }, [onConfig]);
+  const needsLessons = cfg.learning_enabled && ['tutorials', 'linkedin', 'cover'].includes(page);
+  const lessonsRequest = useRef(null);
+  useEffect(() => {
+    if (!needsLessons) return;
+    let live = true;
+    lessonsRequest.current ??= api('/tutorials/', { credentials: 'omit' });
+    lessonsRequest.current.then(list => { if (live) setVideos(list); }).catch(err => {
+      lessonsRequest.current = null;
+      if (live) setError(err.message);
+    });
+    return () => { live = false; };
+  }, [needsLessons]);
+  useEffect(() => {
+    if(checkDraft.owner && checkDraft.owner!==user?.id)setCheckDraft({owner:null,data:{}});
     let live = true; setResumes([]); setDocuments([]); setSelectedId(null); setTitle('My resume'); setError(''); setBusy(false);
-    if (user) { setLoading(true); Promise.all([api('/resumes/'), api('/documents/')]).then(([saved, drafts]) => { if (live) { setResumes(saved); setDocuments(drafts); } }).catch(err => { if (live) setError(err.message); }).finally(() => { if (live) setLoading(false); }); }
+    if (user) { setLoading(true); Promise.all([api('/resumes/?summary=1'), api('/documents/?summary=1')]).then(([saved, drafts]) => { if (live) { setResumes(saved); setDocuments(drafts); } }).catch(err => { if (live) setError(err.message); }).finally(() => { if (live) setLoading(false); }); }
     else setLoading(false);
     return () => { live = false; };
   }, [user?.id]);
   const navigate = value => { setPage(value); setMenu(false); };
+  const activePage = useRef(page);
+  activePage.current = page;
+  const openResume = async id => {
+    const owner = user?.id;
+    setBusy(true);
+    setError('');
+    try {
+      const item = await api(`/resumes/${id}/`);
+      if (currentUser.current !== owner || activePage.current !== 'dashboard') return;
+      setSelectedId(item.id);
+      setTitle(item.title);
+      onLoad(item);
+      navigate('resume');
+    } catch (err) {
+      if (currentUser.current === owner) setError(err.message);
+    } finally {
+      if (currentUser.current === owner) setBusy(false);
+    }
+  };
   const newResume = () => { setSelectedId(null); setTitle('My resume'); onNew(); navigate('resume'); };
   const saveResume = async copy => {
     if (!user) return onSignIn();
@@ -262,17 +314,18 @@ export default function ReadyWorkspace({ page, setPage, data, template, onLoad, 
     {menu && <button className="rc-nav-backdrop" aria-label="Close navigation" onClick={() => setMenu(false)} />}
     <aside className={`rc-sidebar ${menu ? 'is-open' : ''}`}><button className="rc-brand-button" onClick={() => navigate('dashboard')} aria-label="Ready Candidate home"><Brand /></button><span className="rc-nav-label">YOUR WORKSPACE</span><nav aria-label="Workspace navigation">{navigation.map(([id, label, Icon]) => <button key={id} className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined} onClick={() => navigate(id)}><Icon size={18} /><span>{label}</span>{page === id && <i />}</button>)}</nav><div className="rc-sidebar-bottom"><div className="rc-sidebar-note"><ShieldCheck size={22} /><strong>Built around your story.</strong><p>Your resumes and drafts, together in your account.</p></div><button className="rc-sidebar-user" onClick={user ? () => navigate('account') : onSignIn}><span className="rc-avatar">{user?.name?.slice(0, 1) || <UserRound size={17} />}</span><span><strong>{user?.name || 'Make yourself at home'}</strong><small>{user ? `${user.plan === 'pro' ? 'Pro' : user.plan === 'starter' ? 'Basic' : 'Guest'} account` : 'Sign in to save your work'}</small></span><ArrowUpRight size={16} /></button></div></aside>
     <header className="rc-header"><div><button className="rc-icon-button rc-mobile-menu" aria-label={menu ? 'Close navigation' : 'Open navigation'} onClick={() => setMenu(!menu)}>{menu ? <X size={20} /> : <Menu size={20} />}</button><span className="rc-breadcrumb">Workspace <span>/</span> <strong>{currentLabel}</strong></span></div><div className="rc-header-actions"><span className="rc-private"><ShieldCheck size={14} /> Your personal workspace</span><button className="rc-icon-button" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`} onClick={toggleTheme}>{theme === 'dark' ? <Sun size={19} /> : <Moon size={19} />}</button><button className="rc-button rc-small" onClick={user ? onAccount : onSignIn}>{user ? <UserRound size={16} /> : <LogIn size={16} />}{user ? 'My account' : 'Sign in'}</button></div></header>
-    {page === 'resume' && !['starter','pro'].includes(user?.plan) && <div className="rc-savebar rc-preview-savebar"><span className="rc-tag"><Eye size={14}/> Preview only · sample content</span><button className="rc-button rc-small rc-primary" onClick={onRequestEditing}>Unlock editing</button></div>}
+    {page === 'resume' && !['starter','pro'].includes(user?.plan) && <div className="rc-savebar rc-preview-savebar"><span className="rc-tag"><Eye size={14}/> {hasAtsPreview ? 'Preview only · your ATS-updated resume' : 'Preview only · sample content'}</span><button className="rc-button rc-small rc-primary" onClick={onRequestEditing}>Unlock editing &amp; download</button></div>}
     {page === 'resume' && ['starter','pro'].includes(user?.plan) && <div className="rc-savebar"><label className="rc-resume-title">Resume title<input aria-label="Resume title" value={title} maxLength={160} onChange={e => setTitle(e.target.value)} /></label><span className="rc-fine">Save your changes before leaving.</span><button className="rc-icon-button rc-mobile-preview" aria-label="Preview resume" onClick={onPreview}><Eye size={18} /></button><button className="rc-button rc-small rc-primary" disabled={busy} onClick={() => saveResume(false)}><Save size={15} /> {busy ? 'Saving…' : 'Save resume'}</button>{selectedId && <button className="rc-button rc-small" disabled={busy} onClick={() => saveResume(true)}>Save a copy</button>}{error && <p className="rc-error" role="alert">{error}</p>}</div>}
     {(page !== 'resume' || cfg.resume_enabled === false) && <main className="rc-main" id="workspace-content" key={user?.id || 'guest'}>
       {page === 'resume' && <Empty title="Resume Studio is taking a short break">The administrator has temporarily disabled resume editing.</Empty>}
       {error && <div className="rc-error" role="alert">{error}<button className="rc-text-button" onClick={() => setError('')}>Dismiss</button></div>}
       {cfg.announcement && <div className="rc-announcement">{cfg.announcement}</div>}
+      {page === 'check' && <ResumeCheck key={user?.id||'guest'} initialDraft={!checkDraft.owner||checkDraft.owner===user?.id?checkDraft.data:{}} onDraftChange={data=>setCheckDraft({owner:user?.id||null,data})} cfg={cfg} onSignIn={onSignIn} onPlans={()=>navigate('account')} onOpenStudio={(updatedResume,resumeTitle)=>{if(updatedResume){setSelectedId(null);setTitle(resumeTitle||title||'ATS Updated Resume');onLoad({content_json:updatedResume,template:template||'classic'},{atsPreview:true});}navigate('resume');}} notify={notify}/>}
       {page === 'dashboard' && <>
         <div className="rc-page-heading"><div><span className="rc-eyebrow">A LITTLE PREPARATION. A LOT OF POSSIBILITY.</span><h1>{user ? `Welcome back, ${user.name?.split(' ')[0]}.` : 'Welcome to your next move.'}</h1><p>Your career essentials, thoughtfully brought together.</p></div><button className="rc-button" onClick={onTutorial}><BookOpen size={16} /> Take a quick tour</button></div>
         <section className="rc-hero"><div className="rc-hero-copy"><span className="rc-pill">READY FOR WHAT’S NEXT</span><h2>{cfg.dashboard_title}</h2><p>{cfg.dashboard_description}</p><button className="rc-button rc-cream" onClick={() => navigate('resume')}>Work on my resume <ArrowRight size={17} /></button></div><div className="rc-hero-art" aria-hidden="true"><div className="rc-orbit" /><div className="rc-paper rc-paper-back" /><div className="rc-paper"><span className="rc-paper-name">YOUR NAME</span><span className="rc-paper-sub">A story worth sharing.</span><div className="rc-paper-rule" /><b>EXPERIENCE</b><i /><i /><i className="short" /><b>WHAT YOU BRING</b><i /><i className="short" /><div className="rc-paper-tags"><span>Curiosity</span><span>Craft</span><span>Impact</span></div></div><div className="rc-art-note"><Check size={17} /><span>One step closer.</span></div><span className="rc-art-star">✳</span></div></section>
-        <section className="rc-section"><div className="rc-section-heading"><h2>Make your first impression count</h2><span>Three tools. One clear story.</span></div><div className="rc-tool-grid">{[['resume', '01', 'Resume Studio', 'Build, refine and download a resume that puts your experience first.', FileText, 'Start creating', 'sage'], ['linkedin', '02', 'LinkedIn Studio', 'Bring the same clarity to your headline, about section and profile.', Linkedin, 'Shape your profile', 'blue'], ['cover', '03', 'Cover Letters', 'Write a thoughtful introduction for the opportunity you have in mind.', Mail, 'Write your letter', 'clay']].map(([id, num, label, copy, Icon, cta, tone]) => <button className={`rc-tool rc-tone-${tone}`} key={id} onClick={() => navigate(id)}><div className="rc-tool-top"><span className="rc-tool-icon"><Icon size={23} /></span><span>{num}</span></div><h3>{label}</h3><p>{copy}</p><span className="rc-tool-cta">{cta}<ArrowUpRight size={18} /></span></button>)}</div></section>
-        <section className="rc-section"><div className="rc-section-heading"><div><h2>Your resume collection</h2><p>Keep a version for every opportunity.</p></div><button className="rc-text-button" onClick={newResume}><Plus size={16} /> New resume</button></div>{loading ? <p className="rc-muted" role="status">Loading your saved resumes…</p> : resumes.length ? <div className="rc-resume-grid">{resumes.map(item => <article className="rc-resume-card" key={item.id}><div className="rc-resume-mini"><FileText size={36} /><span>{item.template}</span></div><div><h3>{item.title}</h3><p>Edited {new Date(item.updated_at).toLocaleDateString()}</p><div className="rc-actions"><button className="rc-text-button" onClick={() => { setSelectedId(item.id); setTitle(item.title); onLoad(item); navigate('resume'); }}>Open resume <ArrowRight size={14} /></button><button className="rc-icon-button" aria-label={`Delete ${item.title}`} onClick={() => removeResume(item.id)}><Trash2 size={15} /></button></div></div></article>)}</div> : <div className="rc-collection-empty"><span className="rc-empty-icon"><FileText size={27} /></span><div><h3>{user ? 'Your first resume belongs here.' : 'A home for your best work.'}</h3><p>{user ? 'Build a new resume or import one you already have, then save it to your account.' : 'Sign in to keep your resumes and drafts together, ready whenever you need them.'}</p></div><button className="rc-button" onClick={user ? onImport : onSignIn}>{user ? <Upload size={16} /> : <LogIn size={16} />}{user ? 'Import resume' : 'Sign in to save'}</button></div>}</section>
+        <section className="rc-existing-banner"><div><span className="rc-eyebrow">ALREADY HAVE A RESUME?</span><h2>Check it against your next opportunity.</h2><p>Upload your resume and compare it with a job description. Start with {cfg.free_ats_limit ?? 3} free checks after sign-in.</p></div><button className="rc-button rc-primary" onClick={()=>navigate('check')}>Check my existing resume <ArrowRight size={16}/></button></section><section className="rc-section"><div className="rc-section-heading"><h2>Make your first impression count</h2><span>Three tools. One clear story.</span></div><div className="rc-tool-grid">{[['resume', '01', 'Resume Studio', 'Build, refine and download a resume that puts your experience first.', FileText, 'Start creating', 'sage'], ['linkedin', '02', 'LinkedIn Studio', 'Bring the same clarity to your headline, about section and profile.', Linkedin, 'Shape your profile', 'blue'], ['cover', '03', 'Cover Letters', 'Write a thoughtful introduction for the opportunity you have in mind.', Mail, 'Write your letter', 'clay']].map(([id, num, label, copy, Icon, cta, tone]) => <button className={`rc-tool rc-tone-${tone}`} key={id} onClick={() => navigate(id)}><div className="rc-tool-top"><span className="rc-tool-icon"><Icon size={23} /></span><span>{num}</span></div><h3>{label}</h3><p>{copy}</p><span className="rc-tool-cta">{cta}<ArrowUpRight size={18} /></span></button>)}</div></section>
+        <section className="rc-section"><div className="rc-section-heading"><div><h2>Your resume collection</h2><p>Keep a version for every opportunity.</p></div><button className="rc-text-button" onClick={newResume}><Plus size={16} /> New resume</button></div>{loading ? <p className="rc-muted" role="status">Loading your saved resumes…</p> : resumes.length ? <div className="rc-resume-grid">{resumes.map(item => <article className="rc-resume-card" key={item.id}><div className="rc-resume-mini"><FileText size={36} /><span>{item.template}</span></div><div><h3>{item.title}</h3><p>Edited {new Date(item.updated_at).toLocaleDateString()}</p><div className="rc-actions"><button className="rc-text-button" onClick={() => openResume(item.id)} disabled={busy}>Open resume <ArrowRight size={14} /></button><button className="rc-icon-button" aria-label={`Delete ${item.title}`} onClick={() => removeResume(item.id)}><Trash2 size={15} /></button></div></div></article>)}</div> : <div className="rc-collection-empty"><span className="rc-empty-icon"><FileText size={27} /></span><div><h3>{user ? 'Your first resume belongs here.' : 'A home for your best work.'}</h3><p>{user ? 'Build a new resume or import one you already have, then save it to your account.' : 'Sign in to keep your resumes and drafts together, ready whenever you need them.'}</p></div><button className="rc-button" onClick={user ? onImport : onSignIn}>{user ? <Upload size={16} /> : <LogIn size={16} />}{user ? 'Import resume' : 'Sign in to save'}</button></div>}</section>
         <section className="rc-bottom-grid"><div className="rc-learning-banner"><span className="rc-eyebrow">A LITTLE GUIDANCE GOES A LONG WAY</span><h2>Good applications start<br />with a little know-how.</h2><button className="rc-text-button" onClick={() => navigate('tutorials')}>Explore the learning library <ArrowUpRight size={17} /></button><BookOpen size={75} strokeWidth={1} /></div><div className="rc-progress-card"><span className="rc-eyebrow">YOUR WORKSPACE, AT A GLANCE</span><div><strong>{resumes.length.toString().padStart(2, '0')}</strong><span>saved resumes</span><strong>{documents.length.toString().padStart(2, '0')}</strong><span>saved drafts</span></div><p><ShieldCheck size={14} /> Saved work is accessible from your account.</p></div></section>
       </>}
       {(page === 'linkedin' || page === 'cover') && <WritingStudio key={`${page}-${user?.id || 'guest'}`} kind={page} data={data} documents={documents} setDocuments={setDocuments} cfg={cfg} onSignIn={onSignIn} notify={notify} user={user} videos={videos} onResume={() => navigate('resume')} onUpgrade={checkout} onNavigate={navigate} />}
@@ -328,12 +381,18 @@ export default function ReadyWorkspace({ page, setPage, data, template, onLoad, 
               <ArrowRight size={16} />
             </button>
           )}
-          {!cfg.payments_enabled && cfg.support_email && (
+          {cfg.support_email && (
             <a className="rc-text-button" href={`mailto:${cfg.support_email}`}>Contact support</a>
           )}
         </article>
       </div></></>}
-      <footer className="rc-footer"><span>Ready Candidate <span>·</span> Built for your next chapter.</span><span>Take your time. Make it yours.</span></footer>
+      <footer className="rc-footer"><span>Ready Candidate</span>
+        <span>
+          {cfg.privacy_policy_url && <a href={cfg.privacy_policy_url}>Privacy </a>}
+          {cfg.terms_url && <a href={cfg.terms_url}>Terms </a>}
+          {cfg.refund_policy_url && <a href={cfg.refund_policy_url}>Refunds and cancellations</a>}
+        </span>
+      </footer>
     </main>}
   </>;
 }

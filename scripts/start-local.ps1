@@ -1,9 +1,19 @@
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $runtimeDirectory = Join-Path $projectRoot '.runtime'
-$pythonRuntime = Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe'
+$pythonCandidates = @(
+    (Join-Path $projectRoot '.venv\Scripts\python.exe'),
+    (Join-Path $projectRoot 'venv\Scripts\python.exe'),
+    (Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe')
+)
+$pythonRuntime = $pythonCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $pythonRuntime) {
+    $pythonCmd = Get-Command python, py -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*WindowsApps*' } | Select-Object -First 1
+    if ($pythonCmd) { $pythonRuntime = $pythonCmd.Source }
+}
 $nodeRuntime = (Get-Command node -ErrorAction Stop).Source
-if (-not (Test-Path -LiteralPath $pythonRuntime)) { throw 'Bundled Python is missing. See HOSTING.md for normal Python startup.' }
+if (-not $pythonRuntime) { throw 'Python not found. Create a .venv and install server/requirements.txt, or add Python to PATH.' }
+$manageScript = if ($pythonRuntime -like '*codex-runtimes*') { 'scripts/manage_local.py' } else { 'server/manage.py' }
 New-Item -ItemType Directory -Path $runtimeDirectory -Force | Out-Null
 
 function Test-LocalPort([int]$port) {
@@ -15,7 +25,7 @@ function Test-LocalPort([int]$port) {
 }
 
 if (-not (Test-LocalPort 8010)) {
-    $backend = Start-Process -FilePath $pythonRuntime -ArgumentList @('-u', 'scripts/manage_local.py', 'runserver', '127.0.0.1:8010', '--noreload') -WorkingDirectory $projectRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runtimeDirectory 'backend.log') -RedirectStandardError (Join-Path $runtimeDirectory 'backend-error.log') -PassThru
+    $backend = Start-Process -FilePath $pythonRuntime -ArgumentList @('-u', $manageScript, 'runserver', '127.0.0.1:8010', '--noreload') -WorkingDirectory $projectRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runtimeDirectory 'backend.log') -RedirectStandardError (Join-Path $runtimeDirectory 'backend-error.log') -PassThru
     Write-Output "Started Django (PID $($backend.Id))."
 } else { Write-Output 'Port 8010 is already occupied; existing process retained.' }
 if (-not (Test-LocalPort 5175)) {

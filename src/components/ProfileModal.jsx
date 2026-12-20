@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useAuth } from '../AuthContext.jsx';
+import GoogleSignIn from './GoogleSignIn.jsx';
 import { Crown, Download, LogOut, X, User, ChevronRight, Star, BarChart2 } from 'lucide-react';
 
 export default function ProfileModal({ onClose, showToast, onPlans }) {
@@ -77,6 +78,7 @@ export default function ProfileModal({ onClose, showToast, onPlans }) {
           )}
         </div>
 
+        <div className="rc-google-account"><h3>Connect Google</h3><p>After signing in with your password, connect the Google account matching your email to use Google next time.</p><GoogleSignIn connecting onComplete={()=>showToast('Google account connected. You can now use Google to sign in.','success')}/></div>
         {/* Plan Card */}
         <div style={{ border: '1px solid var(--border)', borderRadius: 14, padding: '18px 20px', marginBottom: 20 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>

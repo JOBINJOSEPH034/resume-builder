@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 from pathlib import Path
 import os
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -23,24 +24,20 @@ load_local_env(BASE_DIR / '.env.local')
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-if not os.environ.get('DEBUG', 'True') == 'True':
-    SECRET_KEY = os.environ['SECRET_KEY'] # Hard fail if missing in prod
-else:
-    SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-5wvu)%7(o&s74s3z4diiuj_gpcvmn)n19buu5r_^0%4n8px8il')
-
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.environ.get('DEBUG', 'True') == 'True'
+# Set DEBUG=False in production environments (see .env.example and SECURITY.md).
+DEBUG = os.environ.get('DEBUG', 'True').strip().lower() in ('1', 'true', 'yes')
+
+# SECURITY WARNING: keep the secret key used in production secret!
+if not DEBUG:
+    SECRET_KEY = os.environ['SECRET_KEY']  # Hard fail if missing in prod
+else:
+    SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-local-dev-only-change-in-production')
 
 # Always allow Vercel domains (covers production, preview, and branch deployments)
 # Plus any custom hosts defined via the ALLOWED_HOSTS env variable
 _extra_hosts = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', '').split(',') if h.strip()]
-ALLOWED_HOSTS = [
-    'localhost',
-    '127.0.0.1',
-    '.vercel.app',       # wildcard: covers all *.vercel.app subdomains
-    *_extra_hosts,
-]
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', *_extra_hosts]
 
 
 # Application definition
@@ -104,6 +101,9 @@ WSGI_APPLICATION = 'core.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
+if not DEBUG and not os.getenv('DATABASE_URL'):
+    raise ImproperlyConfigured('DATABASE_URL is required in production.')
+
 DATABASES = {
     'default': dj_database_url.config(
         default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
@@ -111,6 +111,8 @@ DATABASES = {
         conn_health_checks=True,
     )
 }
+if not DEBUG and DATABASES['default']['ENGINE'] != 'django.db.backends.postgresql':
+    raise ImproperlyConfigured('Production requires PostgreSQL.')
 
 # Per-process cache for development and a single backend instance.
 # Configure a shared cache for rate limits across multiple production instances.
@@ -120,6 +122,11 @@ CACHES = {
         'LOCATION': 'ready-candidate',
     }
 }
+if os.getenv('REDIS_URL'):
+    CACHES['default'] = {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': os.environ['REDIS_URL'],
+    }
 
 # Rate-limit failures must not crash the API.
 RATELIMIT_USE_CACHE = 'default'
@@ -142,8 +149,22 @@ CSRF_TRUSTED_ORIGINS += _csrf_extra
 # Without these, the rf_session cookie is blocked on cross-origin requests.
 SESSION_COOKIE_SAMESITE = 'Lax' if DEBUG else 'None'
 SESSION_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_AGE = 60 * 60 * 24
 CSRF_COOKIE_SAMESITE = 'Lax' if DEBUG else 'None'
 CSRF_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_HTTPONLY = True
+
+# Production transport and browser protections. HTTPS is terminated by the host.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+SECURE_SSL_REDIRECT = not DEBUG
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin-allow-popups'
+X_FRAME_OPTIONS = 'DENY'
+SECURE_HSTS_SECONDS = 0 if DEBUG else int(os.getenv('SECURE_HSTS_SECONDS', '31536000'))
+SECURE_HSTS_INCLUDE_SUBDOMAINS = not DEBUG
+SECURE_HSTS_PRELOAD = not DEBUG
 
 # CORS is handled exclusively by core.middleware.CORSMiddleware using an explicit
 # origin allowlist. CORS_ALLOW_ALL_ORIGINS must NOT be set to True as it allows

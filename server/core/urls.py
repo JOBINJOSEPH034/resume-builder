@@ -17,6 +17,7 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path, include
 from django.http import JsonResponse
+from django.db import DatabaseError, connection
 from api.recovery import page as recovery_page
 
 
@@ -29,11 +30,21 @@ def test_view(request):
     return JsonResponse({'message': 'working', 'service': 'Ready Candidate API', 'version': '1.0'})
 
 
+def readiness_check(request):
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT 1')
+    except DatabaseError:
+        return JsonResponse({'status': 'unavailable'}, status=503)
+    return JsonResponse({'status': 'ready'})
+
+
 urlpatterns = [
     path('admin/password-recovery/', recovery_page, name='admin-password-recovery'),
     path('', health_check, name='health_check'),
     path('admin/', admin.site.urls),
     path('api/', include('api.urls')),
     path('api/test/', test_view, name='test'),
+    path('api/ready/', readiness_check, name='readiness'),
 ]
 

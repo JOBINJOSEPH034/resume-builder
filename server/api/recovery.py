@@ -1,3 +1,4 @@
+import logging
 import secrets
 import uuid
 from datetime import timedelta
@@ -61,6 +62,7 @@ def request_code(request):
         except Exception:
             row.consumed = True
             row.save(update_fields=['consumed'])
+            logging.getLogger(__name__).warning('Password recovery email delivery failed')
             # Preserve the same public response as unknown accounts.
     return Response({'challenge': str(challenge), 'message': 'If this email belongs to an active account, a verification code has been sent.'})
 

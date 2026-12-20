@@ -12,8 +12,15 @@ export async function readDocumentText(file) {
     try {
       if(pdf.numPages>30) throw new Error('Use a document with at most 30 pages.');
       for(let page=1;page<=pdf.numPages;page++) {
-        const items=(await (await pdf.getPage(page)).getTextContent()).items;
-        text+=items.map(item=>item.str+(item.hasEOL?'\n':' ')).join('')+'\n';
+        const pdfPage=await pdf.getPage(page);
+        const items=(await pdfPage.getTextContent()).items;
+        let pageText=items.map(item=>item.str+(item.hasEOL?'\n':' ')).join('')+'\n';
+        try {
+          const annotations=await pdfPage.getAnnotations();
+          const links=annotations.map(a=>a?.url).filter(u=>typeof u==='string'&&/^https?:\/\//i.test(u)&&!pageText.includes(u)&&!text.includes(u));
+          if(links.length) pageText+=links.join('\n')+'\n';
+        } catch {}
+        text+=pageText;
         if(text.length>20000) throw new Error('Use a document with less than 20,000 characters.');
       }
     } finally {await pdf.destroy();}

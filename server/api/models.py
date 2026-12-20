@@ -10,6 +10,7 @@ class UserProfile(models.Model):
     plan = models.CharField(max_length=10, choices=PLAN_CHOICES, default='free')
     downloads_used = models.PositiveIntegerField(default=0)
     ats_reports_used = models.PositiveIntegerField(default=0)
+    free_checks_used = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -142,6 +143,7 @@ class WorkspaceSettings(models.Model):
     starter_download_limit = models.PositiveIntegerField(default=5)
     free_download_limit = models.PositiveIntegerField(default=2)
     free_ats_limit = models.PositiveIntegerField(default=3)
+    resume_check_enabled = models.BooleanField(default=True)
     free_resume_limit = models.PositiveIntegerField(default=5)
     payments_enabled = models.BooleanField(default=False)
     resume_enabled = models.BooleanField(default=True)
@@ -173,6 +175,31 @@ class PasswordRecovery(models.Model):
     reset_hash = models.CharField(max_length=255, blank=True)
     expires_at = models.DateTimeField()
     attempts = models.PositiveSmallIntegerField(default=0)
+    consumed = models.BooleanField(default=False)
+
+
+class GoogleIdentity(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='google_identity')
+    subject = models.CharField(max_length=255, unique=True)
+
+
+class ResumeCheck(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    title = models.CharField(max_length=160, default='Resume review')
+    digest = models.CharField(max_length=64)
+    resume_text = models.TextField()
+    job_description = models.TextField()
+    requirements = models.JSONField(default=list)
+    report = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['user','digest'], name='unique_user_resume_check')]
+
+
+class GoogleSignInAttempt(models.Model):
+    nonce_hash = models.CharField(max_length=64, primary_key=True)
+    expires_at = models.DateTimeField()
     consumed = models.BooleanField(default=False)
 
 
